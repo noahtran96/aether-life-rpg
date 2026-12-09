@@ -2,6 +2,8 @@ import express, { Request, Response } from "express";
 import cors from "cors";
 import dotenv from "dotenv";
 import { PrismaClient } from "@prisma/client";
+import authRoutes from "./routes/auth.routes";
+import { authMiddleware, AuthRequest } from "./middlewares/auth.middleware";
 
 dotenv.config();
 
@@ -19,7 +21,7 @@ app.get("/", (_req: Request, res: Response) => {
     version: "1.0.0",
     endpoints: {
       health: "/api/health",
-      users: "/api/users",
+      auth: "/api/auth",
       quests: "/api/quests",
       rewards: "/api/rewards",
     },
@@ -46,55 +48,52 @@ app.get("/api/health", async (_req: Request, res: Response) => {
   }
 });
 
-// Users API
-// Get user list
-app.get("/api/users", async (_req: Request, res: Response) => {
-  try {
-    const users = await prisma.user.findMany();
-    res.json(users);
-  } catch (error) {
-    res.status(500).json({ error: String(error) });
-  }
-});
+// Auth routes
+app.use("/api/auth", authRoutes);
 
-// Create new user
-app.post("/api/users", async (req: Request, res: Response) => {
-  try {
-    const { username, email } = req.body;
-    const newUser = await prisma.user.create({
-      data: { username, email },
-    });
-    res.status(201).json(newUser);
-  } catch (error) {
-    res.status(400).json({
-      error: "Cannot create user. Username or email might already exist.",
-    });
-  }
-});
-
-// Quests API
+// Quests API (protected)
 // Get quest list
-app.get("/api/quests", async (_req: Request, res: Response) => {
-  try {
-    const quests = await prisma.quest.findMany();
-    res.json(quests);
-  } catch (error) {
-    res.status(500).json({ error: String(error) });
-  }
-});
+app.get(
+  "/api/quests",
+  authMiddleware,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const quests = await prisma.quest.findMany({
+        where: { userId: req.user!.userId },
+        orderBy: { createdAt: "desc" },
+      });
+      res.json(quests);
+    } catch (error) {
+      res.status(500).json({ error: String(error) });
+    }
+  },
+);
 
 // Create new quest
-app.post("/api/quests", async (req: Request, res: Response) => {
-  try {
-    const { title, description, rewardXp } = req.body;
-    const newQuest = await prisma.quest.create({
-      data: { title, description, rewardXp },
-    });
-    res.status(201).json(newQuest);
-  } catch (error) {
-    res.status(400).json({ error: String(error) });
-  }
-});
+app.post(
+  "/api/quests",
+  authMiddleware,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const { title, description, category, difficulty, xpReward, dueLabel } =
+        req.body;
+      const newQuest = await prisma.quest.create({
+        data: {
+          title,
+          description,
+          category: category || "DAILY",
+          difficulty: difficulty || "E",
+          xpReward: xpReward || 10,
+          dueLabel,
+          userId: req.user!.userId,
+        },
+      });
+      res.status(201).json(newQuest);
+    } catch (error) {
+      res.status(400).json({ error: String(error) });
+    }
+  },
+);
 
 // Rewards API
 // Get reward list
