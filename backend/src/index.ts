@@ -1,15 +1,21 @@
 import express, { Request, Response } from "express";
 import cors from "cors";
 import dotenv from "dotenv";
+import jwt from "jsonwebtoken";
 import { PrismaClient } from "@prisma/client";
+import { ApolloServer } from "@apollo/server";
+import { expressMiddleware } from "@as-integrations/express4";
 import authRoutes from "./routes/auth.routes";
 import { authMiddleware, AuthRequest } from "./middlewares/auth.middleware";
+import { typeDefs } from "./graphql/schema";
+import { resolvers, GraphQLContext } from "./graphql/resolvers";
 
 dotenv.config();
 
 const app = express();
 const prisma = new PrismaClient();
 const PORT = process.env.PORT || 4000;
+const JWT_SECRET = process.env.JWT_SECRET || "fallback_secret";
 
 app.use(cors());
 app.use(express.json());
@@ -24,6 +30,7 @@ app.get("/", (_req: Request, res: Response) => {
       auth: "/api/auth",
       quests: "/api/quests",
       rewards: "/api/rewards",
+      graphql: "/graphql",
     },
   });
 });
@@ -119,7 +126,39 @@ app.post("/api/rewards", async (req: Request, res: Response) => {
   }
 });
 
-// Server start
-app.listen(PORT, () => {
-  console.log(`Aether Backend Server running on http://localhost:${PORT}`);
-});
+// GraphQL BFF server
+async function startServer() {
+  const apolloServer = new ApolloServer<GraphQLContext>({
+    typeDefs,
+    resolvers,
+  });
+
+  await apolloServer.start();
+
+  app.use(
+    "/graphql",
+    expressMiddleware(apolloServer, {
+      context: async ({ req }): Promise<GraphQLContext> => {
+        const authHeader = req.headers.authorization;
+        if (!authHeader || !authHeader.startsWith("Bearer ")) {
+          return { prisma, userId: null };
+        }
+
+        const token = authHeader.split(" ")[1];
+        try {
+          const decoded = jwt.verify(token, JWT_SECRET) as { userId: string };
+          return { prisma, userId: decoded.userId };
+        } catch {
+          return { prisma, userId: null };
+        }
+      },
+    }),
+  );
+
+  app.listen(PORT, () => {
+    console.log(`Aether Backend Server running on http://localhost:${PORT}`);
+    console.log(`GraphQL BFF ready at http://localhost:${PORT}/graphql`);
+  });
+}
+
+startServer();
